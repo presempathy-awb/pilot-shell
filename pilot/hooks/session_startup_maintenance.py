@@ -5,8 +5,8 @@ Reclaims cleanup that used to run in the launcher wrapper's `start()` but no
 longer fires now that users run `claude` directly (Pilot is admin-only):
 
 1. Stale Claude task files from PID reuse -- `~/.claude/tasks/pilot-<PID>/*.json`
-   for the current PID (a recycled PID would otherwise inherit a dead session's
-   tasks).
+   or `~/.claude/tasks/pilot-<PID>-<suffix>/*.json` for the current Pilot
+   session (a recycled PID would otherwise inherit a dead session's tasks).
 2. Dead-PID Pilot session dirs under `~/.pilot/sessions/` (`<PID>` or
    `<PID>-<suffix>`) whose process is gone.
 
@@ -42,25 +42,40 @@ def _is_pid_alive(pid: int) -> bool:
         return False
 
 
-def clean_task_list(claude_dir: Path, pid: int) -> int:
-    """Remove ``*.json`` task files under ``<claude_dir>/tasks/pilot-<pid>/``.
+def _task_dir_matches_session(name: str, pid: int, session_id: str | None) -> bool:
+    if session_id and name == f"pilot-{session_id}":
+        return True
+    return name == f"pilot-{pid}" or name.startswith(f"pilot-{pid}-")
+
+
+def clean_task_list(claude_dir: Path, pid: int, session_id: str | None = None) -> int:
+    """Remove ``*.json`` task files under matching Claude Pilot task dirs.
 
     Returns the number of files removed. Never raises.
     """
-    task_dir = claude_dir / "tasks" / f"pilot-{pid}"
-    if not task_dir.is_dir():
+    tasks_base = claude_dir / "tasks"
+    if not tasks_base.is_dir():
         return 0
     removed = 0
     try:
-        for f in task_dir.iterdir():
-            if f.suffix == ".json":
-                try:
-                    f.unlink(missing_ok=True)
-                    removed += 1
-                except OSError:
-                    pass
+        task_dirs = [
+            entry
+            for entry in tasks_base.iterdir()
+            if entry.is_dir() and _task_dir_matches_session(entry.name, pid, session_id)
+        ]
     except OSError:
-        pass
+        return 0
+    for task_dir in task_dirs:
+        try:
+            for f in task_dir.iterdir():
+                if f.suffix == ".json":
+                    try:
+                        f.unlink(missing_ok=True)
+                        removed += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
     return removed
 
 
@@ -105,7 +120,8 @@ def main() -> None:
         return
     try:
         claude_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
-        clean_task_list(claude_dir, os.getpid())
+        session_id = os.environ.get("PILOT_SESSION_ID")
+        clean_task_list(claude_dir, os.getpid(), session_id)
         clean_stale_session_dirs(Path.home() / ".pilot" / "sessions", os.getpid())
     except Exception:
         # SessionStart hook: never raise / never block the session.

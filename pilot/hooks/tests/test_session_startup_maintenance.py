@@ -22,6 +22,28 @@ class TestCleanTaskList:
         assert not (task_dir / "a.json").exists()
         assert (task_dir / "notes.txt").exists()  # non-json preserved
 
+    def test_removes_json_for_current_pilot_session_id(self, tmp_path: Path) -> None:
+        task_dir = tmp_path / "tasks" / "pilot-1234-5678"
+        task_dir.mkdir(parents=True)
+        (task_dir / "a.json").write_text("{}")
+        (task_dir / ".lock").write_text("keep")
+
+        removed = clean_task_list(tmp_path, 9999, session_id="1234-5678")
+
+        assert removed == 1
+        assert not (task_dir / "a.json").exists()
+        assert (task_dir / ".lock").exists()
+
+    def test_removes_json_for_pid_suffix_task_dir(self, tmp_path: Path) -> None:
+        task_dir = tmp_path / "tasks" / "pilot-1234-5678"
+        task_dir.mkdir(parents=True)
+        (task_dir / "a.json").write_text("{}")
+
+        removed = clean_task_list(tmp_path, 1234)
+
+        assert removed == 1
+        assert not (task_dir / "a.json").exists()
+
     def test_missing_task_dir_returns_zero(self, tmp_path: Path) -> None:
         assert clean_task_list(tmp_path, 9999) == 0
 
